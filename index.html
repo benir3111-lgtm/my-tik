@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#141B4D">
+<title>התיק שלי</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;background:#141B4D;color:#fff;font:17px/1.5 Heebo,"Segoe UI",Arial,sans-serif;display:grid;place-items:center;padding:24px}
+main{width:100%;max-width:360px}
+img{width:76px;height:76px;border-radius:20px;display:block;margin:0 auto 18px}
+h1{font-size:28px;line-height:1.15;text-align:center;margin:0 0 24px}
+label{display:block;margin-bottom:6px}
+input[type=password],input[type=text]{width:100%;height:54px;border:0;border-radius:14px;padding:0 16px;font:18px Arial,sans-serif;direction:ltr;text-align:left}
+.row{display:flex;gap:10px;align-items:center;min-height:44px;margin:4px 0}
+.row input{width:22px;height:22px;accent-color:#F9B914}
+button{width:100%;min-height:54px;border:0;border-radius:14px;font:700 18px Heebo,"Segoe UI",Arial,sans-serif;cursor:pointer}
+#go{background:#F9B914;color:#141B4D}
+#inst{background:#ffffff1f;color:#fff;margin-top:12px}
+button:disabled{opacity:.6}
+:focus-visible{outline:3px solid #F9B914;outline-offset:3px}
+#msg{min-height:28px;margin:14px 0 0;text-align:center}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <img src="icon-192.png" alt="">
+  <h1>התיק שלי</h1>
+  <form id="f" hidden>
+    <label for="p">סיסמה</label>
+    <input id="p" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required>
+    <label class="row"><input id="show" type="checkbox"> להציג את הסיסמה</label>
+    <label class="row"><input id="keep" type="checkbox" checked> להשאיר פתוח במכשיר הזה</label>
+    <button id="go">כניסה</button>
+  </form>
+  <button id="inst" type="button" hidden>התקנה בטלפון</button>
+  <p id="msg" role="status">טוען…</p>
+</main>
+<script>
+{
+  const $ = i => document.getElementById(i), msg = t => { $('msg').textContent = t; };
+  const un = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  // המפתח נשמר במכשיר כך שאי אפשר לקרוא אותו, רק להשתמש בו. הסיסמה עצמה לא נשמרת.
+  const db = () => new Promise((ok, no) => { const r = indexedDB.open('portfolio-lock', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  const key = async (mode, fn) => { const d = await db(); try { return await new Promise((ok, no) => { const r = fn(d.transaction('k', mode).objectStore('k')); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); } finally { d.close(); } };
+  const open = async (k, box) => new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un(box.iv) }, k, un(box.ct)));
+  const show = html => { document.open(); document.write(html); document.close(); };
+
+  let prompt = null;
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; $('inst') && ($('inst').hidden = false); });
+  $('inst').onclick = async () => { if (!prompt) return; prompt.prompt(); await prompt.userChoice; prompt = null; $('inst').hidden = true; };
+  $('show').onchange = e => { $('p').type = e.target.checked ? 'text' : 'password'; };
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+  (async () => {
+    let box;
+    try { const r = await fetch('data.json', { cache: 'no-cache' }); if (!r.ok) throw 0; box = await r.json(); }
+    catch { return msg('אין חיבור לאינטרנט. נסה שוב עוד רגע.'); }
+    const saved = await key('readonly', s => s.get('k')).catch(() => null);
+    if (saved) { try { return show(await open(saved, box)); } catch { /* הסיסמה הוחלפה */ } }
+    $('f').hidden = false; msg('');
+    $('f').onsubmit = async e => {
+      e.preventDefault(); $('go').disabled = true; msg('פותח…');
+      try {
+        const raw = await crypto.subtle.importKey('raw', new TextEncoder().encode($('p').value.trim()), 'PBKDF2', false, ['deriveKey']);
+        const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: un(box.salt), iterations: box.iter }, raw, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+        const html = await open(k, box);
+        if ($('keep').checked) await key('readwrite', s => s.put(k, 'k')).catch(() => {});
+        show(html);
+      } catch { $('go').disabled = false; msg('הסיסמה לא נכונה. בדוק ונסה שוב.'); }
+    };
+  })();
+}
+</script>
+</body>
+</html>
